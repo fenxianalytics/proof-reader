@@ -110,7 +110,7 @@ const app = { health: null, samples: null, files: { ref: null, sample: null, dec
 
 function themeIcon() { return document.documentElement.classList.contains('dark') ? 'sun' : 'moon'; }
 function shellHtml(active) {
-  const nav = [['#/', 'plus', 'New proof', 'new'], ['#/batch', 'layers', 'Batch', 'batch'], ['#/history', 'history', 'History', 'history'], ['#/validation', 'flask', 'Validation', 'validation'], ['#/settings', 'shield', 'Settings', 'settings']];
+  const nav = [['#/', 'plus', 'New proof', 'new'], ['#/batch', 'layers', 'Batch', 'batch'], ['#/history', 'history', 'History', 'history'], ['#/validation', 'flask', 'Validation', 'validation']];
   return `<div class="shell ${app.collapsed ? 'collapsed' : ''}">
     <aside class="sidebar">
       <div class="brand"><div class="mark"><img src="${LOGO}" alt=""></div><div><b>Proofer</b><small>by Fenxi Analytics</small></div></div>
@@ -157,7 +157,6 @@ async function route() {
     if (name === 'batch') return arg ? await viewBatch(arg) : await viewBatchNew();
     if (name === 'history') return await viewHistory();
     if (name === 'validation') return await viewValidation();
-    if (name === 'settings') return await viewSettings();
     return await viewNew();
   } catch (err) {
     mountShell('new').innerHTML = `<div class="page"><div class="card" style="padding:28px"><h2>Something went wrong</h2><p class="muted">${esc(err.message)}</p><a class="btn" href="#/">Back to start</a></div></div>`;
@@ -171,30 +170,20 @@ async function viewNew() {
   view.innerHTML = `<div class="hero-glow"></div><div class="page">
     <div class="hero"><span class="eyebrow">${icon('shield')} Artwork proofing</span>
       <h1>Catch every difference <em>before it prints</em></h1>
-      <p>Compare a received packaging PDF against the approved artwork and the approved text. Text, barcodes, braille, colour, layers, layout, spelling and page structure are each checked on their own, and every finding is explained.</p></div>
+      <p>Compare a received packaging PDF against the approved artwork. Text, barcodes, braille, colour, layers, layout, spelling and page structure are each checked on their own, and every finding is explained.</p></div>
     <div class="drops">
       ${dropHtml('ref', 'Reference', 'The approved artwork')}
       ${dropHtml('sample', 'Sample', 'The file to check against it')}
     </div>
-    <label class="drop slim" data-role="deck"><input type="file" accept=".docx,.txt,.pdf"><div class="ico">${icon('file', 'lg')}</div>
-      <div class="grow" style="text-align:left"><div class="role">Approved text <span class="muted" style="letter-spacing:0;text-transform:none;font-weight:500">(optional)</span></div>
-      <div class="fname">Drop the approved copy document (.docx, .txt or .pdf)</div><div class="fsub sub">Every approved paragraph is located on the sample and checked word for word, in any order.</div></div></label>
     <div class="glass opts">
-      <label class="f">Render resolution <select id="dpi"><option value="300" selected>300 dpi (recommended)</option><option value="400">400 dpi</option><option value="600">600 dpi (slow)</option><option value="200">200 dpi (fast draft)</option></select></label>
-      <label class="toggle"><input type="checkbox" id="ocr" checked><span>Read changed regions with OCR</span></label>
-      <a class="chip btnlike" href="#/settings" id="profchip" title="Change in Settings">${icon('shield')} Profile: …</a>
       <span class="sub" id="privacy" style="margin-left:auto">${icon('lock')} Files stay on this machine.</span>
     </div>
     <div class="cta"><button class="btn primary" id="go" disabled>${icon('zap')} Run proof</button></div>
     <div class="examples card" style="padding:20px"><h3>No files handy? Try a built-in example</h3>
       <div class="sub">Fictional packs with known, injected errors: several at once, extreme stress tests, and other languages. Clean control pairs must come back with no findings.</div>
-      <div class="ex-grid"><select id="ex"><option>Loading examples…</option></select><button class="btn" id="exgo" disabled>Run example</button></div>
-      <label class="toggle" style="margin-top:12px"><input type="checkbox" id="exdeck" checked><span class="sub">Also check against the design's approved text document</span></label></div>
-    <div class="caps">${['Text', 'Approved text', 'Spelling', 'Barcodes', 'Braille', 'Vector colour', 'Layers', 'Layout', 'Page structure', 'Image-only artwork (OCR)'].map((c) => `<span class="chip">${icon('check')} ${c}</span>`).join('')}</div>
+      <div class="ex-grid"><select id="ex"><option>Loading examples…</option></select><button class="btn" id="exgo" disabled>Run example</button></div></div>
     <div class="trust">
-      <div class="glass"><b>${icon('eye')} Nothing is hidden</b><p>Every proof lists which checks ran and which could not, per page.</p></div>
       <div class="glass"><b>${icon('shield')} Text is read, not guessed</b><p>Words come straight from the PDF. OCR only describes regions the pixel check already flagged, and never overrules it.</p></div>
-      <div class="glass"><b>${icon('pen')} Sign-off with an audit trail</b><p>Accept or reject each finding, then sign off. Decisions are logged in a tamper-evident chain with file hashes.</p></div>
     </div></div>`;
   const go = $('#go', view);
   const refresh = () => { go.disabled = !(app.files.ref && app.files.sample); };
@@ -202,7 +191,7 @@ async function viewNew() {
     const role = d.dataset.role, input = $('input', d);
     const set = (f) => {
       if (!f) return;
-      if (role === 'deck' ? !/\.(docx|txt|pdf)$/i.test(f.name) : !/\.(pdf|jpe?g|png)$/i.test(f.name)) return toast(role === 'deck' ? 'Approved text must be .docx, .txt or .pdf' : 'Please choose a PDF, JPG or PNG file', true);
+      if (!/\.(pdf|jpe?g|png)$/i.test(f.name)) return toast('Please choose a PDF, JPG or PNG file', true);
       app.files[role] = f;
       d.classList.add('has');
       $('.fname', d).textContent = f.name;
@@ -219,8 +208,6 @@ async function viewNew() {
     go.disabled = true; go.textContent = 'Uploading…';
     const fd = new FormData();
     fd.append('reference', app.files.ref); fd.append('sample', app.files.sample);
-    if (app.files.deck) fd.append('deck', app.files.deck);
-    fd.append('dpi', $('#dpi', view).value); fd.append('ocr_on', $('#ocr', view).checked ? 'true' : 'false');
     try { const { id } = await api('/api/jobs', { method: 'POST', body: fd }); location.hash = '#/run/' + id; }
     catch (err) { toast(err.message, true); go.disabled = false; go.innerHTML = `${icon('zap')} Run proof`; }
   });
@@ -229,7 +216,6 @@ async function viewNew() {
     const el = $('#privacy', view);
     if (h.shared && el) el.innerHTML = `${icon('lock')} Shared demo: use the built-in examples. Uploads are deleted automatically.`;
   }).catch(() => {});
-  api('/api/settings').then(({ settings, presets }) => { const c = $('#profchip', view); if (c) c.innerHTML = `${icon('shield')} Profile: ${esc((presets.find((p) => p.id === settings.profile) || {}).label || 'Standard')}`; }).catch(() => {});
 }
 function dropHtml(role, label, hint) {
   return `<label class="drop" data-role="${role}"><input type="file" accept="application/pdf,.pdf,.jpg,.jpeg,.png,image/jpeg,image/png"><div class="ico">${icon('upload', 'lg')}</div>
@@ -246,7 +232,7 @@ async function loadExamples(view) {
     btn.disabled = false;
     btn.onclick = async () => {
       btn.disabled = true;
-      try { const { id } = await post('/api/jobs/sample', { pair: sel.value, with_deck: $('#exdeck', view).checked }); location.hash = '#/run/' + id; }
+      try { const { id } = await post('/api/jobs/sample', { pair: sel.value, with_deck: false }); location.hash = '#/run/' + id; }
       catch (err) { toast(err.message, true); btn.disabled = false; }
     };
   } catch (err) { /* examples are optional */ }
@@ -258,8 +244,7 @@ async function viewRun(id) {
   const C = 2 * Math.PI * 42;
   view.innerHTML = `<div class="hero-glow"></div><div class="page"><div class="run card">
     <div class="ring"><svg viewBox="0 0 100 100" width="96" height="96"><circle class="bg" cx="50" cy="50" r="42"/><circle class="fg" cx="50" cy="50" r="42" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><span id="rp">0%</span></div>
-    <h2 id="rt">Starting…</h2><p class="sub" id="rs">Reading both PDFs</p>
-    <div class="steps">${['Text', 'Barcodes', 'Colour', 'Braille', 'Layers', 'Structure', 'Visual', 'OCR', 'Approved text', 'Spelling'].map((c) => `<span class="chip">${c}</span>`).join('')}</div></div></div>`;
+    <h2 id="rt">Starting…</h2><p class="sub" id="rs"></p></div></div>`;
   const tick = async () => {
     let st;
     try { st = await api('/api/jobs/' + id); } catch (err) { return toast(err.message, true); }
@@ -267,7 +252,7 @@ async function viewRun(id) {
     $('.ring .fg').style.strokeDashoffset = C * (1 - p);
     $('#rp').textContent = Math.round(p * 100) + '%';
     $('#rt').textContent = st.state === 'error' ? 'Could not compare these files' : 'Running proof';
-    $('#rs').textContent = st.state === 'error' ? st.error : st.stage;
+    $('#rs').textContent = st.state === 'error' ? st.error : '';
     if (st.state === 'done') { location.replace('#/report/' + id); return; }
     if (st.state === 'error') { $('.run').insertAdjacentHTML('beforeend', '<div style="margin-top:18px"><a class="btn primary" href="#/">Start over</a></div>'); return; }
     app.poll = setTimeout(tick, 500);
@@ -281,18 +266,18 @@ async function viewBatchNew() {
   const B = { files: new Map(), plan: null };
   view.innerHTML = `<div class="hero-glow"></div><div class="page">
     <div class="ph"><div><h1>Batch proofing</h1><div class="sub">Drop a whole folder. Files are paired automatically by name, run one after another, and tracked on one dashboard.</div></div></div>
-    <label class="drop" id="bdrop" style="min-height:170px"><input type="file" id="bfiles" multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.txt">
+    <label class="drop" id="bdrop" style="min-height:170px"><input type="file" id="bfiles" multiple accept=".pdf,.jpg,.jpeg,.png">
       <div class="ico">${icon('layers', 'lg')}</div><div class="role">Files or folders</div>
-      <div class="fname">Drop PDFs, JPGs or PNGs (and approved-text documents) here</div>
+      <div class="fname">Drop PDFs, JPGs or PNGs here</div>
       <div class="fsub sub">or click to choose files · <a href="#" id="bfolder">choose a folder</a></div></label>
     <input type="file" id="bdir" webkitdirectory multiple hidden>
     <div class="glass opts" style="margin-top:14px">
-      <span class="sub"><b>Naming that pairs automatically:</b> <code>name_reference.pdf</code> + <code>name_sample.pdf</code> (+ <code>name_approved_text.docx</code>),
+      <span class="sub"><b>Naming that pairs automatically:</b> <code>name_reference.pdf</code> + <code>name_sample.pdf</code>,
       or folders <code>reference/</code> and <code>sample/</code> with matching file names, or versions <code>name_v3.pdf</code> → <code>name_v4.pdf</code>.</span></div>
     <div id="bplan"></div></div>`;
   const add = (list) => {
     for (const f of list) {
-      if (!/\.(pdf|jpe?g|png|docx|txt)$/i.test(f.name)) continue;
+      if (!/\.(pdf|jpe?g|png)$/i.test(f.name)) continue;
       B.files.set(f.webkitRelativePath || f.name, f);
     }
     plan();
@@ -337,12 +322,11 @@ async function viewBatchNew() {
     $('#bplan', view).innerHTML = `<div class="card" style="margin-top:16px;overflow-x:auto"><div class="row" style="padding:14px 16px;flex-wrap:wrap">
         <b>${ready} pair${ready === 1 ? '' : 's'} ready</b><span class="sub">${B.files.size} files${P.unpaired.length ? ` · ${P.unpaired.length} not paired` : ''}</span><span class="spacer"></span>
         <input type="text" id="bname" placeholder="Batch name" style="width:200px" value="Batch ${new Date().toLocaleDateString()}">
-        <label class="toggle"><input type="checkbox" id="bocr" checked><span class="sub">OCR</span></label>
         <button class="btn primary" id="brun" ${ready ? '' : 'disabled'}>${icon('zap')} Run ${ready} proof${ready === 1 ? '' : 's'}</button></div>
-      <table class="t"><thead><tr><th>Pair</th><th>Reference</th><th>Sample</th><th>Approved text</th><th></th></tr></thead><tbody>
+      <table class="t"><thead><tr><th>Pair</th><th>Reference</th><th>Sample</th><th></th></tr></thead><tbody>
       ${P.pairs.map((g, i) => `<tr data-i="${i}"><td><b>${esc(g.key)}</b></td>
         <td><select data-role="ref">${opt(g.ref)}</select></td><td><select data-role="sample">${opt(g.sample)}</select></td>
-        <td><select data-role="deck">${opt(g.deck)}</select></td><td><button class="btn ghost icon" data-drop="${i}" title="Leave this pair out">${icon('x')}</button></td></tr>`).join('')}
+        <td><button class="btn ghost icon" data-drop="${i}" title="Leave this pair out">${icon('x')}</button></td></tr>`).join('')}
       </tbody></table>
       ${P.unpaired.length ? `<div class="attn" style="margin:12px"><b>${icon('info')} Couldn't pair these automatically</b>${P.unpaired.map((u) => `<div class="it" style="cursor:default">${esc(u)}</div>`).join('')}
         <div style="margin-top:8px"><button class="btn sm" id="baddpair">${icon('plus')} Add a pair by hand</button></div></div>` : ''}</div>`;
@@ -366,8 +350,6 @@ async function viewBatchNew() {
         btn.textContent = `Uploading ${i + 1} of ${todo.length}…`;
         const g = todo[i], fd = new FormData();
         fd.append('reference', B.files.get(g.ref)); fd.append('sample', B.files.get(g.sample));
-        if (g.deck) fd.append('deck', B.files.get(g.deck));
-        fd.append('ocr_on', $('#bocr', view).checked ? 'true' : 'false');
         fd.append('batch', id); fd.append('key', g.key);
         await api('/api/jobs', { method: 'POST', body: fd });
       }
@@ -401,12 +383,11 @@ async function viewBatch(id) {
 </div>
       <div class="card" style="margin-top:16px;overflow-x:auto"><div class="row" style="padding:12px 16px"><b>Proofs</b><span class="spacer"></span>
         <div class="seg"><button data-sort="sev" class="${sortKey === 'sev' ? 'on' : ''}">Worst first</button><button data-sort="name" class="${sortKey === 'name' ? 'on' : ''}">By name</button></div></div>
-        <table class="t"><thead><tr><th>Pair</th><th>Files</th><th>Result</th><th>Findings</th><th>Reviewed</th><th>Sign-off</th></tr></thead><tbody>
+        <table class="t"><thead><tr><th>Pair</th><th>Files</th><th>Result</th><th>Findings</th></tr></thead><tbody>
         ${rows.map((r) => { const c = r.counts || {};
-          return `<tr data-id="${r.id}" data-state="${r.state}"><td><b>${esc(r.key)}</b></td><td><div>${esc(r.names.sample)}</div><div class="sub">vs ${esc(r.names.ref)}${r.names.deck ? ' + ' + esc(r.names.deck) : ''}</div></td>
+          return `<tr data-id="${r.id}" data-state="${r.state}"><td><b>${esc(r.key)}</b></td><td><div>${esc(r.names.sample)}</div><div class="sub">vs ${esc(r.names.ref)}</div></td>
           <td>${vb(r)}${r.state === 'error' ? `<div class="sub">${esc(r.error || '')}</div>` : ''}</td>
-          <td class="nowrap">${r.state === 'done' ? (c.critical || 0) + (c.major || 0) + (c.minor || 0) : ''}</td>
-          <td>${r.state === 'done' ? r.reviewed : ''}</td><td>${r.signoff ? `<span class="badge ${r.signoff === 'approved' ? 'good' : 'critical'}">${r.signoff}</span>` : '<span class="muted">-</span>'}</td></tr>`; }).join('')}
+          <td class="nowrap">${r.state === 'done' ? (c.critical || 0) + (c.major || 0) + (c.minor || 0) : ''}</td></tr>`; }).join('')}
         </tbody></table></div>
       ${b.unpaired.length ? `<div class="attn" style="margin:16px 0 0"><b>${icon('info')} Not paired, not proofed</b>${b.unpaired.map((u) => `<div class="it" style="cursor:default">${esc(u)}</div>`).join('')}</div>` : ''}
       <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn bad sm" id="bdel">${icon('trash')} Delete batch</button></div></div>`;
@@ -418,57 +399,11 @@ async function viewBatch(id) {
   tick();
 }
 
-/* ── view: settings ──────────────────────────────────────────────────── */
-async function viewSettings() {
-  const view = mountShell('settings', false);
-  const { settings, presets, defaults } = await api('/api/settings');
-  const S = JSON.parse(JSON.stringify(settings));
-  const FIELDS = [
-    ['delta_e', 'Colour change threshold', 'ΔE (CIE76) a pixel must change by to count', 0.5, 20, 0.5],
-    ['move_tol_mm', 'Position tolerance', 'mm an element may shift before it is reported as moved', 0.05, 5, 0.05],
-    ['min_area_px', 'Smallest mark', 'pixels at render resolution; smaller specks are ignored', 1, 200, 1],
-    ['separation_tol', 'Ink plate tolerance', '% difference on one CMYK plate that counts as an ink change', 2, 50, 1],
-    ['barcode_shift_mm', 'Barcode position tolerance', 'mm a barcode may move before it is reported', 0.1, 5, 0.1],
-    ['dpi', 'Render resolution', 'dpi used for visual and barcode checks', 150, 600, 50],
-  ];
-  const eff = (k) => { const p = presets.find((x) => x.id === S.profile); return S.overrides[k] ?? p.overrides[k] ?? defaults[k]; };
-  function render() {
-    const cur = presets.find((x) => x.id === S.profile);
-    view.innerHTML = `<div class="page"><div class="ph"><div><h1>Settings</h1><div class="sub">How strict every new proof is. Each proof records the settings it ran with.</div></div>
-      <span class="spacer"></span><button class="btn primary" id="ssave">${icon('check')} Save</button></div>
-      <h3 style="margin:0 0 10px">Profile</h3>
-      <div class="vgrid">${presets.map((p) => `<button class="card stat prof ${S.profile === p.id ? 'on' : ''}" data-prof="${p.id}" style="text-align:left;cursor:pointer;border-width:${S.profile === p.id ? 2 : 1}px;border-color:${S.profile === p.id ? 'var(--accent)' : 'var(--border)'}">
-        <div class="row"><b style="font:700 16px var(--font-head)">${esc(p.label)}</b>${S.profile === p.id ? `<span class="badge good" style="margin-left:auto">active</span>` : ''}</div>
-        <div class="l" style="margin-top:6px">${esc(p.description)}</div></button>`).join('')}</div>
-      <div class="card" style="padding:18px 22px;margin-top:16px"><h3 style="margin-bottom:4px">Tolerances</h3>
-        <div class="sub" style="margin-bottom:12px">Leave a field empty to use the ${esc(cur.label)} profile's value (shown greyed).</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px 22px">
-        ${FIELDS.map(([k, l, d, mn, mx, st]) => `<label style="display:block"><b style="font-size:13px">${l}</b><div class="sub" style="font-size:12px;margin:2px 0 6px">${d}</div>
-          <input type="number" data-k="${k}" min="${mn}" max="${mx}" step="${st}" value="${S.overrides[k] ?? ''}" placeholder="${eff(k)}"></label>`).join('')}</div></div>
-      <div class="card" style="padding:18px 22px;margin-top:16px;${cur.variable ? '' : 'opacity:.55'}"><h3 style="margin-bottom:4px">Variable data labels</h3>
-        <div class="sub" style="margin-bottom:10px">${cur.variable ? 'Active: a change right after one of these labels is reported as expected variable data, not a defect.'
-          : 'Only used by the <b>Print run check</b> profile. In other profiles a changed lot or expiry is a real defect.'} One label per line.</div>
-        <textarea id="svar" rows="6" style="font-family:var(--font-mono);font-size:12.5px">${esc((S.variable_labels || []).join('\n'))}</textarea></div>
-      <div class="card" style="padding:18px 22px;margin-top:16px"><h3 style="margin-bottom:4px">Product dictionary</h3>
-        <div class="sub">Brand names, INNs and company names the spell check should accept live in <code>dictionary.txt</code> in the project folder, one word per line.</div></div></div>`;
-    $$('[data-prof]', view).forEach((b) => b.onclick = () => { S.profile = b.dataset.prof; render(); });
-    $$('input[data-k]', view).forEach((i) => i.oninput = () => { if (i.value === '') delete S.overrides[i.dataset.k]; else S.overrides[i.dataset.k] = Number(i.value); });
-    $('#svar', view).oninput = (e) => { S.variable_labels = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); };
-    $('#ssave', view).onclick = async () => {
-      try { await api('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S) }); toast('Saved. New proofs use these settings.'); }
-      catch (err) { toast(err.message, true); }
-    };
-  }
-  render();
-}
-
 function keyHelp() {
   modal(`<h2>Keyboard shortcuts</h2><div class="sub">In a proof report</div>
     <dl class="kv" style="grid-template-columns:120px 1fr;margin-top:14px;font-size:13.5px">
       <dt><kbd>j</kbd> / <kbd>↓</kbd></dt><dd style="font-family:inherit">Next finding</dd>
       <dt><kbd>k</kbd> / <kbd>↑</kbd></dt><dd style="font-family:inherit">Previous finding</dd>
-      <dt><kbd>a</kbd></dt><dd style="font-family:inherit">Accept the selected finding</dd>
-      <dt><kbd>r</kbd></dt><dd style="font-family:inherit">Reject the selected finding</dd>
       <dt><kbd>f</kbd></dt><dd style="font-family:inherit">Fit the page</dd>
       <dt><kbd>m</kbd></dt><dd style="font-family:inherit">Show / hide markers</dd>
       <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd style="font-family:inherit">Side by side · Overlay · Swipe · Flicker</dd>
@@ -487,22 +422,20 @@ async function viewHistory() {
       ${bl.map((b) => `<tr data-batch="${b.id}"><td class="nowrap">${fmtDate(b.created)}</td><td><b>${esc(b.name)}</b></td><td>${b.done + b.failed} / ${b.total}${b.running ? ' <span class="badge muted">running</span>' : ''}</td>
         <td class="nowrap"><span class="badge critical">${b.verdicts.FAIL} fail</span> <span class="badge major">${b.verdicts.REVIEW} review</span> <span class="badge good">${b.verdicts.PASS} pass</span></td></tr>`).join('')}
       </tbody></table></div><h3 style="margin:4px 0 10px">Individual proofs</h3>` : ''}
-    <div class="card" style="overflow-x:auto">${list.length ? `<table class="t"><thead><tr><th>When</th><th>Sample vs reference</th><th>Result</th><th>Findings</th><th>Reviewed</th><th>Sign-off</th><th></th></tr></thead><tbody>
+    <div class="card" style="overflow-x:auto">${list.length ? `<table class="t"><thead><tr><th>When</th><th>Sample vs reference</th><th>Result</th><th>Findings</th><th></th></tr></thead><tbody>
     ${list.map((j) => {
       const c = j.counts || {}, n = (c.critical || 0) + (c.major || 0) + (c.minor || 0);
       return `<tr data-id="${j.id}" data-state="${j.state}"><td class="nowrap">${fmtDate(j.created)}</td>
         <td><b>${esc(j.names.sample)}</b><div class="sub">vs ${esc(j.names.ref)}</div></td>
         <td>${j.state === 'done' ? `<span class="badge ${j.verdict === 'PASS' ? 'good' : j.verdict === 'FAIL' ? 'critical' : 'major'}">${j.verdict}</span>` : `<span class="badge muted">${j.state}</span>`}</td>
         <td class="nowrap">${j.state === 'done' ? (c.critical || 0) + (c.major || 0) + (c.minor || 0) : ''}</td>
-        <td>${j.state === 'done' ? `${j.reviewed} of ${n}` : ''}</td>
-        <td>${j.signoff ? `<span class="badge ${j.signoff === 'approved' ? 'good' : 'critical'}">${j.signoff}</span>` : '<span class="muted">-</span>'}</td>
         <td style="text-align:right"><button class="btn ghost icon" data-del="${j.id}" title="Delete this proof and its files">${icon('trash')}</button></td></tr>`;
     }).join('')}</tbody></table>` : `<div class="empty">${icon('history')}<div>No proofs yet.</div></div>`}</div></div>`;
   view.addEventListener('click', async (e) => {
     const del = e.target.closest('[data-del]');
     if (del) {
       e.stopPropagation();
-      if (!confirm('Delete this proof, its input PDFs and its audit log?')) return;
+      if (!confirm('Delete this proof and its input files?')) return;
       await api('/api/jobs/' + del.dataset.del, { method: 'DELETE' }); return viewHistory();
     }
     const bt = e.target.closest('tr[data-batch]');
@@ -542,7 +475,7 @@ async function viewValidation() {
     ${real ? '' : '<li><b>These are synthetic pack designs.</b> They show the engine works; they do not show it will score this on your real artwork. Different exporters, outlined fonts, spot colours and overprint will surface things this set cannot.</li>'}
     <li>Mutation testing derives defects programmatically from any PDF, so it can run on real client artwork the tool was never tuned on. Put approved PDFs in <code>real/</code> and run <code>python mutate.py</code>.</li>
     <li>Colour is compared as vector colorant values and rendered RGB, not true CMYK / spot separations. Barcode grading is a print-quality proxy, not a full ISO/IEC 15416 grade.</li>
-    <li>Not validated for regulated (GxP / 21 CFR Part 11) use. The audit trail here is tamper-evident but is not a substitute for formal validation.</li></ul></div>
+    <li>Not validated for regulated (GxP / 21 CFR Part 11) use.</li></ul></div>
     <div class="card" style="padding:18px 22px;margin-top:16px"><h3>Re-measure</h3><pre class="cmd">python make_samples.py            # build the answer-key samples (once)
 python evaluate.py                # hand-built answer key + controls
 python mutate.py                  # mutation testing on samples/ and real/
@@ -559,38 +492,33 @@ async function viewReport(id) {
 function openReport(p, standalone) {
   const R = {
     p, standalone, page: 0, mode: 'side', sel: null, tab: 'findings', showMarks: true,
-    filter: { sev: new Set(['critical', 'major', 'minor']), cat: '', status: '', q: '', thisPage: false },
-    reviews: p.reviews || {}, audit: p.audit || { entries: [], intact: true }, signoff: p.signoff || null,
+    filter: { sev: new Set(['critical', 'major', 'minor']), cat: '', q: '', thisPage: false },
     k: 1, tx: 0, ty: 0, swipe: 0.5, flick: { timer: null, showB: false, paused: false },
-    reviewer: store.get('fx-reviewer', ''), group: store.get('fx-group', '0') === '1', batchRows: null,
+    group: store.get('fx-group', '0') === '1', batchRows: null,
   };
   const pages = p.pages;
   const real = p.findings.filter((f) => f.severity !== 'info');
   const pageOf = (f) => Math.max(0, pages.findIndex((x) => x.index === f.page));
-  const decision = (f) => (R.reviews[String(f.id)] || {}).decision || 'pending';
 
   let view;
   if (standalone) { root.innerHTML = '<div class="shell solo"><main class="main" id="view"></main></div>'; view = $('#view'); }
   else view = mountShell('history', true);
 
   const counts = p.counts;
-  const limitedPages = p.coverage.filter((c) => c.limited);
   view.innerHTML = `
     <div class="rpt-head">
       <div style="min-width:0">
         <div class="row" style="gap:8px">${standalone ? `<img src="${LOGO}" alt="" style="width:26px;height:26px;mix-blend-mode:multiply" class="logo-inline">` : `<a class="btn ghost icon" href="${p.batch ? '#/batch/' + p.batch : '#/history'}" title="${p.batch ? 'Back to the batch' : 'Back to history'}">${icon('right').replace('<svg', '<svg style="transform:rotate(180deg)"')}</a>`}<h1>Proof report</h1><span id="bnav" class="row" style="gap:4px;margin-left:6px"></span></div>
         <div class="files sub"><span class="chip">Sample <b>${esc(p.names.sample)}</b></span><span class="muted">vs</span><span class="chip">Reference <b>${esc(p.names.ref)}</b></span>${p.names.deck ? `<span class="muted">+</span><span class="chip">Approved text <b>${esc(p.names.deck)}</b></span>` : ''}
-        <span>${fmtDate(p.created)} · engine v${esc(p.engine.version)} · ${esc(p.engine.profile || 'Standard')} profile · ${p.engine.dpi} dpi · OCR ${p.engine.ocr ? 'on' : 'off'}${p.meta && p.meta.elapsed_s ? ' · ' + p.meta.elapsed_s + ' s' : ''}</span></div>
+        <span>${fmtDate(p.created)} · engine v${esc(p.engine.version)} ${p.meta && p.meta.elapsed_s ? ' · ' + p.meta.elapsed_s + ' s' : ''}</span></div>
       </div>
       <div class="rpt-actions"><div class="verdict ${p.verdict}">${icon(VERDICT_ICON[p.verdict], 'lg')}<div>${VERDICT_TEXT[p.verdict][0]}<br><small>${VERDICT_TEXT[p.verdict][1]}</small></div></div>
       ${standalone ? `<button class="btn" onclick="window.print()">${icon('printer')} Print</button>` : `
-      <input type="text" id="reviewer" placeholder="Your name (reviewer)" style="width:170px" value="${esc(R.reviewer)}">
       <div class="menu"><button class="btn" id="expbtn">${icon('download')} Export ${icon('down')}</button>
         <div class="pop card" id="exppop" hidden>
           <button data-exp="html">${icon('file')} Standalone report (.html)</button><button data-exp="pdf">${icon('pen')} Annotated sample (.pdf)</button><button data-exp="csv">${icon('list')} Findings (.csv)</button><button data-exp="json">${icon('layers')} Full data (.json)</button></div></div>
-      <button class="btn primary" id="signbtn">${icon('pen')} Sign off</button>`}
+`}
     </div></div>
-    <div id="banners"></div>
     <div class="kpis" id="kpis"></div>
     <div class="work">
       <section class="viewer card"><div class="vbar" id="vbar"></div><div class="vp" id="vp"></div><div class="legend" id="legend"></div></section>
@@ -598,22 +526,11 @@ function openReport(p, standalone) {
     </div>`;
   if (standalone) { const im = $('.logo-inline'); if (im && document.documentElement.classList.contains('dark')) im.style.filter = 'invert(1)'; }
 
-  /* banners + kpis */
-  function renderBanners() {
-    const b = [];
-    if (R.signoff) {
-      const ok = R.signoff.outcome === 'approved';
-      b.push(`<div class="banner ${ok ? 'ok' : 'bad'}">${icon(ok ? 'shield' : 'xcircle', 'lg')}<div><b>${ok ? 'Approved' : 'Sent back'} by ${esc(R.signoff.reviewer)}</b> on ${fmtDate(R.signoff.ts)}${R.signoff.note ? ' - ' + esc(R.signoff.note) : ''}<div class="sub">Recorded with SHA-256 of both input files in the audit log.</div></div></div>`);
-    }
-    if (!R.audit.intact) b.push(`<div class="banner bad">${icon('alert', 'lg')}<div><b>The audit log fails its integrity check.</b> An entry was altered, removed or reordered after it was written.</div></div>`);
-    $('#banners').innerHTML = b.join('');
-  }
+  /* kpis */
   function renderKpis() {
-    const done = real.filter((f) => decision(f) !== 'pending').length;
     const k = (cls, n, l) => `<div class="card kpi ${cls}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
     $('#kpis').innerHTML = k('', real.length, 'Findings')
-      + k('', p.attention.length, 'Need a human eye')
-      + `<div class="card kpi"><div class="n">${done}<span class="muted" style="font-size:15px"> / ${real.length}</span></div><div class="l">Findings reviewed</div><div class="bar"><i style="width:${real.length ? (100 * done / real.length) : 100}%"></i></div></div>`;
+      + k('', p.attention.length, 'Need a human eye');
   }
   view.addEventListener('click', (e) => {
     const g = e.target.closest('[data-goto]');
@@ -638,7 +555,7 @@ function openReport(p, standalone) {
   function renderLegend() {
     const lg = { side: '<span>Scroll to zoom · drag to pan · both pages move together</span>', overlay: '<span><i style="background:#d32f2f"></i>only in reference</span><span><i style="background:#1976d2"></i>only in sample</span><span><i style="background:#aaa"></i>in both</span>',
       swipe: '<span>Drag the handle: reference on the left, sample on the right</span>', flick: '<span>Alternates reference and sample every 0.7 s; click the page to pause</span>' }[R.mode];
-    $('#legend').innerHTML = lg + `<span class="hint"><kbd>j</kbd>/<kbd>k</kbd> next / previous · <kbd>a</kbd> accept · <kbd>r</kbd> reject · <kbd>?</kbd> all shortcuts</span>`;
+    $('#legend').innerHTML = lg + `<span class="hint"><kbd>j</kbd>/<kbd>k</kbd> next / previous · <kbd>?</kbd> all shortcuts</span>`;
   }
 
   function markSvg(key) {
@@ -809,7 +726,7 @@ function openReport(p, standalone) {
 
   /* ── side panel ─────────────────────────────────────────────────── */
   function renderTabs() {
-    const t = [['findings', 'list', 'Findings', real.length], ['coverage', 'shield', 'Coverage', null], ['audit', 'lock', 'Audit', R.audit.entries.length || null]];
+    const t = [['findings', 'list', 'Findings', real.length]];
     $('#tabs').innerHTML = t.map(([k, i, l, c]) => `<button data-tab="${k}" class="${R.tab === k ? 'on' : ''}">${icon(i)}${l}${c ? `<span class="ct">${c}</span>` : ''}</button>`).join('');
   }
   function visibleFindings() {
@@ -817,40 +734,28 @@ function openReport(p, standalone) {
     return p.findings.filter((f) => {
       if (!F.sev.has(f.severity) && !(f.severity === 'info' && F.sev.has('info'))) return false;
       if (F.cat && f.category !== F.cat) return false;
-      if (F.status && decision(f) !== F.status) return false;
       if (F.thisPage && pageOf(f) !== R.page) return false;
       if (q && !(f.message + ' ' + f.a_text + ' ' + f.b_text + ' ' + f.category + ' ' + f.kind).toLowerCase().includes(q)) return false;
       return true;
     });
   }
   function findHtml(f) {
-    const d = decision(f), rv = R.reviews[String(f.id)] || {};
     let diff = '';
     if (f.a_text || f.b_text) {
       const [ha, hb] = f.a_text && f.b_text ? diffHtml(f.a_text, f.b_text) : [esc(f.a_text), esc(f.b_text)];
       diff = `<div class="diff">${f.a_text ? `<span class="k">Reference</span><span>${f.a_text && f.b_text ? ha : `<del>${ha}</del>`}</span>` : ''}${f.b_text ? `<span class="k">Sample</span><span>${f.a_text && f.b_text ? hb : `<ins>${hb}</ins>`}</span>` : ''}</div>`;
     }
     const related = (f.detail && f.detail.related_text || []).map((t) => `<div class="sub" style="margin-top:4px">Also: ${esc(t)}</div>`).join('');
-    const canReview = !R.standalone && f.severity !== 'info';
-    return `<div class="find ${R.sel === f.id ? 'sel' : ''} ${d !== 'pending' ? 'done' : ''}" data-id="${f.id}">
+    return `<div class="find ${R.sel === f.id ? 'sel' : ''}" data-id="${f.id}">
       <div class="top"><span class="num">${f.id}</span><span class="badge muted">${esc(f.category)} · ${esc(f.kind.replace(/_/g, ' '))}</span>
-        <span class="spacer"></span><span class="conf ${f.confidence}" title="${f.confidence === 'high' ? 'Read directly from the PDF or decoded' : 'Inferred from rendered pixels or a proxy measurement'}"><i></i>${f.confidence}</span><span class="sub">p${f.page + 1}</span></div>
+        </div>
       <p class="msg">${esc(f.message)}</p>${diff}${related}
       <details class="why"><summary>${icon('right')} Why this was flagged</summary><p>${esc(f.why)}</p></details>
-      ${canReview ? `<div class="review"><div class="btns">
-          <button class="btn sm ${d === 'accepted' ? 'on-acc' : ''}" data-dec="accepted" title="An intended or approved difference (a)">${icon('check')} Accept</button>
-          <button class="btn sm ${d === 'rejected' ? 'on-rej' : ''}" data-dec="rejected" title="A defect that must be fixed (r)">${icon('x')} Reject</button>
-          ${d !== 'pending' ? `<button class="btn sm ghost" data-dec="pending">Undo</button>` : ''}</div>
-          ${d !== 'pending' || rv.note ? `<textarea placeholder="Note (optional)" data-note>${esc(rv.note || '')}</textarea>` : ''}</div>`
-        : (d !== 'pending' ? `<div class="decided">${icon(d === 'accepted' ? 'check' : 'x')} ${d}${rv.reviewer ? ' by ' + esc(rv.reviewer) : ''}${rv.note ? ' - ' + esc(rv.note) : ''}</div>` : '')}
-      ${canReview && d !== 'pending' && rv.reviewer ? `<div class="decided">${icon(d === 'accepted' ? 'check' : 'x')} ${d} by ${esc(rv.reviewer)}</div>` : ''}
     </div>`;
   }
   function renderSide() {
     renderTabs();
     const body = $('#sidebody');
-    if (R.tab === 'coverage') return (body.innerHTML = coverageHtml());
-    if (R.tab === 'audit') return (body.innerHTML = auditHtml());
     const cats = [...new Set(p.findings.map((f) => f.category))].sort();
     const cnt = (s) => p.findings.filter((f) => f.severity === s).length;
     const list = visibleFindings();
@@ -860,7 +765,7 @@ function openReport(p, standalone) {
           <button class="chip btnlike ${R.group ? 'on' : ''}" data-group title="Group findings by type">Group by type</button></div>
         <div class="row wrap"><div class="search grow">${icon('search')}<input type="text" id="q" placeholder="Search findings" value="${esc(R.filter.q)}"></div>
           <select id="cat" style="width:auto"><option value="">All types</option>${cats.map((c) => `<option ${R.filter.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-          ${R.standalone ? '' : `<select id="stat" style="width:auto"><option value="">Any status</option>${['pending', 'accepted', 'rejected'].map((s) => `<option ${R.filter.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>`}</div></div>
+</div></div>
       ${p.attention.length ? `<div class="attn"><b>${icon('eye')} Not differences, but worth a look</b>${p.attention.map((a, i) => `<div class="it" data-att="${i}">${esc(a.message)}</div>`).join('')}</div>` : ''}
       <div class="flist" id="flist">${list.length ? (R.group ? groupHtml(list) : list.map(findHtml).join('')) : (real.length ? `<div class="empty">No findings match these filters.</div>` : `<div class="empty">${icon('shield')}<div><b>No differences found</b></div><div class="sub">Every check that ran came back clean.</div></div>`)}</div>`;
     if (R.sel) markSelection();
@@ -873,20 +778,6 @@ function openReport(p, standalone) {
     return Object.keys(by).sort((a, b) => Math.min(...by[a].map((f) => SEV.indexOf(f.severity))) - Math.min(...by[b].map((f) => SEV.indexOf(f.severity))))
       .map((c) => `<div class="grp"><b>${esc(CAT[c] || c)}</b><span class="ct">${by[c].length}</span></div>` + by[c].map(findHtml).join('')).join('');
   }
-  function coverageHtml() {
-    return `<div class="cov"><div class="sub">What this proof checked, page by page.</div>
-      ${p.coverage.map((c) => `<div class="pg"><div class="pgh"><span>Page ${c.page + 1}</span><span class="badge muted">${c.mode}</span></div>
-        ${c.checks.map((k) => `<div class="chk"><span class="st ${k.status}">${k.status === 'ran' ? icon('check') : ''}</span><b>${esc(k.name)}</b><small>${esc(k.note)}</small></div>`).join('')}</div>`).join('')}
-      ${p.warnings.map((w) => `<div class="attn">${esc(w)}</div>`).join('')}</div>`;
-  }
-  function auditHtml() {
-    const m = p.meta || {}, sh = m.sha256 || {}, en = R.audit.entries;
-    return `<div class="aud"><div class="row"><span class="badge ${R.audit.intact ? 'good' : 'critical'}">${R.audit.intact ? 'Chain intact' : 'Chain broken'}</span><span class="sub">Each entry is hashed together with the one before it.</span></div>
-      <dl class="kv"><dt>Reference</dt><dd>${esc(p.names.ref)}<br>${esc(sh.ref || 'n/a')}</dd><dt>Sample</dt><dd>${esc(p.names.sample)}<br>${esc(sh.sample || 'n/a')}</dd>${p.names.deck ? `<dt>Approved text</dt><dd>${esc(p.names.deck)}<br>${esc(sh.deck || 'n/a')}</dd>` : ''}
-        <dt>Engine</dt><dd>v${esc(p.engine.version)} · ${p.engine.dpi} dpi · OCR ${p.engine.ocr ? 'on' : 'off'}</dd></dl>
-      ${en.length ? en.slice().reverse().map((e) => `<div class="ent"><b>${e.type === 'signoff' ? `Sign-off: ${esc(e.outcome)}` : `Finding #${e.finding} ${esc(e.decision)}`}</b> ${e.reviewer ? 'by ' + esc(e.reviewer) : ''}<small>${fmtDate(e.ts)}${e.note ? ' · ' + esc(e.note) : ''}</small></div>`).join('') : '<div class="empty">No review activity yet.</div>'}</div>`;
-  }
-
   const side = $('#sidebody');
   side.addEventListener('click', async (e) => {
     const sev = e.target.closest('[data-sev]');
@@ -895,9 +786,7 @@ function openReport(p, standalone) {
     if (e.target.closest('[data-group]')) { R.group = !R.group; store.set('fx-group', R.group ? '1' : '0'); return renderSide(); }
     const att = e.target.closest('[data-att]');
     if (att) { const a = p.attention[Number(att.dataset.att)]; if (a && a.bbox) { const idx = Math.max(0, pages.findIndex((x) => x.index === a.page)); if (idx !== R.page) { R.page = idx; renderVbar(); buildPanes(); } focusBoxes({ bbox_a: a.bbox }); } return; }
-    const dec = e.target.closest('[data-dec]');
     const card = e.target.closest('.find');
-    if (dec && card) { e.stopPropagation(); return decide(Number(card.dataset.id), dec.dataset.dec); }
     if (card && !e.target.closest('summary, textarea, details')) select(Number(card.dataset.id));
   });
   side.addEventListener('input', (e) => {
@@ -905,59 +794,16 @@ function openReport(p, standalone) {
   });
   side.addEventListener('change', (e) => {
     if (e.target.id === 'cat') { R.filter.cat = e.target.value; renderSide(); }
-    if (e.target.id === 'stat') { R.filter.status = e.target.value; renderSide(); }
-    if (e.target.matches('[data-note]')) { const card = e.target.closest('.find'); const f = Number(card.dataset.id); decide(f, decision({ id: f }), e.target.value, true); }
   });
   $('#tabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) { R.tab = t.dataset.tab; renderSide(); } });
 
-  async function decide(fid, dec, note, keepFocus) {
-    const cur = R.reviews[String(fid)] || {};
-    const reviewer = ($('#reviewer') || {}).value || R.reviewer;
-    if (reviewer) { R.reviewer = reviewer; store.set('fx-reviewer', reviewer); }
-    try {
-      const out = await post(`/api/jobs/${p.id}/review`, { finding: fid, decision: dec, note: note !== undefined ? note : (cur.note || ''), reviewer });
-      R.reviews = out.reviews; R.audit = out.audit;
-      renderKpis(); renderBanners();
-      if (keepFocus) { renderTabs(); return; }
-      const y = $('#flist') && $('#flist').scrollTop; renderSide(); markSelection();
-    } catch (err) { toast(err.message, true); }
-  }
-
-  /* export + sign-off */
+  /* export */
   if (!standalone) {
     const pop = $('#exppop');
     $('#expbtn').addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
     document.addEventListener('click', () => { pop.hidden = true; });
     pop.addEventListener('click', (e) => { const b = e.target.closest('[data-exp]'); if (b) { const a = document.createElement('a'); a.href = `/api/jobs/${p.id}/export.${b.dataset.exp}`; a.download = ''; a.click(); } });
-    $('#reviewer').addEventListener('change', (e) => { R.reviewer = e.target.value; store.set('fx-reviewer', R.reviewer); });
-    $('#signbtn').addEventListener('click', openSignoff);
   }
-  function openSignoff() {
-    const undecided = real.filter((f) => decision(f) === 'pending').length, rejected = real.filter((f) => decision(f) === 'rejected').length;
-    const blockers = [];
-    if (undecided) blockers.push(`${undecided} finding${undecided > 1 ? 's have' : ' has'} no decision yet`);
-    if (rejected) blockers.push(`${rejected} finding${rejected > 1 ? 's are' : ' is'} rejected, so the sample can only be sent back`);
-    modal(`<h2>Sign off this proof</h2><div class="sub">Your decision is written to the audit log with the SHA-256 of both input files.</div>
-      <div class="field"><label class="l">Reviewer name</label><input type="text" id="so-name" value="${esc(R.reviewer)}" placeholder="Full name"></div>
-      <div class="field"><label class="l">Note (optional)</label><textarea id="so-note" placeholder="Anything the next person should know"></textarea></div>
-      ${blockers.length ? `<div class="blockers"><b>To approve:</b><ul>${blockers.map((b) => `<li>${b}</li>`).join('')}</ul></div>` : ''}
-      <div class="foot"><button class="btn" data-close>Cancel</button><button class="btn bad" id="so-rej">Send back</button><button class="btn good" id="so-ok" ${undecided || rejected ? 'disabled' : ''}>${icon('check')} Approve</button></div>`,
-    (box, close) => {
-      $('[data-close]', box).onclick = close;
-      const send = async (outcome) => {
-        const name = $('#so-name', box).value.trim();
-        if (!name) return toast('Please enter your name', true);
-        R.reviewer = name; store.set('fx-reviewer', name);
-        try {
-          const out = await post(`/api/jobs/${p.id}/signoff`, { outcome, reviewer: name, note: $('#so-note', box).value, acknowledged_limits: !!($('#so-ack', box) && $('#so-ack', box).checked) });
-          R.signoff = out.signoff; R.audit = out.audit; close(); renderBanners(); renderSide(); toast(outcome === 'approved' ? 'Approved and recorded' : 'Sent back and recorded');
-        } catch (err) { toast(err.message, true); }
-      };
-      $('#so-ok', box).onclick = () => send('approved');
-      $('#so-rej', box).onclick = () => send('rejected');
-    });
-  }
-
   /* keyboard */
   const keyh = (e) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -974,14 +820,13 @@ function openReport(p, standalone) {
       const i = R.batchRows.findIndex((r) => r.id === p.id), j = i + (e.key === ']' ? 1 : -1);
       if (i >= 0 && R.batchRows[j]) location.hash = '#/report/' + R.batchRows[j].id;
     }
-    else if (!R.standalone && R.sel && (e.key === 'a' || e.key === 'r')) decide(R.sel, e.key === 'a' ? 'accepted' : 'rejected');
   };
   document.addEventListener('keydown', keyh);
   const onResize = () => fit(false);
   window.addEventListener('resize', onResize);
   app.cleanup = () => { document.removeEventListener('keydown', keyh); window.removeEventListener('resize', onResize); if (R.flick.timer) clearInterval(R.flick.timer); };
 
-  renderBanners(); renderKpis(); renderVbar(); renderLegend(); renderSide();
+  renderKpis(); renderVbar(); renderLegend(); renderSide();
   if (!standalone && p.batch) {
     api('/api/batches/' + p.batch).then((b) => {
       R.batchRows = b.rows.filter((r) => r.state === 'done');

@@ -83,7 +83,8 @@ def create(ref: bytes, sample: bytes, ref_name: str, sample_name: str, dpi: int 
     if deck:
         deck_file = "deck" + (Path(deck_name).suffix.lower() or ".docx")
         (d / deck_file).write_bytes(deck)
-    settings = profiles.load()
+    # one fixed, best-practice setup for every proof (the settings page was removed from the app)
+    settings = dict(profile="standard", overrides={}, variable_labels=list(profiles.DEFAULT_LABELS))
     _write(d / "status.json", dict(id=job_id, state="queued", progress=0.0, stage="Queued", settings=settings,
                                    names=dict(ref=ref_name, sample=sample_name, deck=deck_name if deck else ""), deck_file=deck_file, dpi=dpi, ocr=ocr_on,
                                    batch=batch, key=key, owner=owner,

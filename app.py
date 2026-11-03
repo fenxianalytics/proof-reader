@@ -141,7 +141,7 @@ def samples() -> list[dict]:
 async def create_job(reference: UploadFile = File(...), sample: UploadFile = File(...), dpi: int = Form(300), ocr_on: bool = Form(True),
                      deck: UploadFile | None = File(None), batch: str = Form(""), key: str = Form("")) -> dict:
     ref, smp = await _pdf(reference, "Reference"), await _pdf(sample, "Sample")
-    dpi = max(72, min(600, dpi))
+    dpi, ocr_on = 300, True  # always the recommended setup: 300 dpi with OCR
     deck_bytes, deck_name = None, ""
     if deck is not None and deck.filename:
         deck_name = deck.filename
