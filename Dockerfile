@@ -1,5 +1,11 @@
 FROM python:3.12-slim
 
+# fallback faces for text a PDF names but doesn't embed, in scripts the bundled proofer/fonts don't cover (Chinese,
+# Japanese, Korean, Arabic, Cyrillic, ...): the PDF renderer takes them from the system fonts. Both packages are
+# free to redistribute (Droid Sans Fallback: Apache-2.0; DejaVu: Bitstream Vera licence).
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-droid-fallback fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 # Hugging Face Spaces runs the container as user 1000 and expects the app on port 7860
 RUN useradd -m -u 1000 user
 WORKDIR /home/user/app

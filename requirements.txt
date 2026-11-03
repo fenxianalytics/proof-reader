@@ -1,4 +1,7 @@
-pymupdf
+pypdfium2       # PDF rendering, text and page objects (PDFium: Apache-2.0 / BSD-3-Clause)
+pikepdf         # PDF objects: layers, spot colours, ink plates, annotated report (MPL-2.0)
+reportlab       # summary page of the annotated PDF (BSD)
+pillow
 numpy
 opencv-python-headless
 scipy

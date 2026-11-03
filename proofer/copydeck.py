@@ -19,10 +19,10 @@ import unicodedata
 from pathlib import Path
 
 import numpy as np
-import pymupdf
 
 from . import ocr
 from .compare import Finding, _render, _text_blocks, _text_severity, _union
+from .pdf import Document
 
 _PUNCT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", " ": " ", "­": "-"})
 
@@ -42,7 +42,7 @@ def load_deck(path: str) -> list[str]:
     elif ext in (".txt", ".md"):
         paras = p.read_text(encoding="utf-8", errors="replace").splitlines()
     elif ext == ".pdf":
-        doc = pymupdf.open(p)
+        doc = Document.open(p)
         paras = [b["text"] for pg in doc for b in _text_blocks(pg)]
     else:
         raise ValueError(f"Unsupported approved-text format: {ext} (use .docx, .txt or .pdf)")
@@ -143,7 +143,7 @@ def _ocr_blocks(page, pno: int, dpi: int) -> list[dict]:
 def artwork_blocks(doc, dpi: int = 300) -> list[dict]:
     out = []
     for pno, page in enumerate(doc):
-        out += _live_blocks(page, pno) if page.get_text("words") else _ocr_blocks(page, pno, dpi)
+        out += _live_blocks(page, pno) if page.words() else _ocr_blocks(page, pno, dpi)
     return out
 
 

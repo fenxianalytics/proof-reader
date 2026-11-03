@@ -23,8 +23,8 @@ MM = 72 / 25.4
 
 
 def _word_points(pa, pb):
-    wa = [w for w in pa.get_text("words") if len(w[4]) >= 2]
-    wb = [w for w in pb.get_text("words") if len(w[4]) >= 2]
+    wa = [w for w in pa.words() if len(w[4]) >= 2]
+    wb = [w for w in pb.words() if len(w[4]) >= 2]
     ca, cb = Counter(w[4] for w in wa), Counter(w[4] for w in wb)
     ia = {w[4]: w for w in wa if ca[w[4]] == 1}
     ib = {w[4]: w for w in wb if cb[w[4]] == 1}
@@ -135,25 +135,14 @@ def warp(img_b, H, shape_a, dpi, border=255):
                                borderValue=(border,) * img_b.shape[2])
 
 
-def render_aligned(page, H, shape_a, dpi, colorspace=None, border=255):
+def render_aligned(page, H, shape_a, dpi, plates: bool = False):
     """Re-render the sample PDF page straight into the reference's pixel frame (affine transforms only). Unlike
-    warping an already-rendered picture, vectors and text stay crisp - only one resampling, done by the PDF renderer."""
-    import pymupdf
+    warping an already-rendered picture, vectors and text stay crisp - only one resampling, done by the PDF renderer.
+    plates: the C, M, Y, K ink plates instead of RGB. Anything outside the page is blank paper."""
     k = dpi / 72
-    m = pymupdf.Matrix(H[0, 0], H[1, 0], H[0, 1], H[1, 1], H[0, 2], H[1, 2]) * pymupdf.Matrix(k, k)
-    iso = pymupdf.open()  # render an isolated copy: rendering with a matrix must not disturb the page later text reads use
-    iso.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
-    pix = iso[0].get_pixmap(matrix=m, alpha=False, colorspace=colorspace or pymupdf.csRGB)
-    src = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, pix.n)
-    out = np.full((shape_a[0], shape_a[1], pix.n), border, np.uint8)
-    x0, y0 = pix.x, pix.y
-    sx0, sy0 = max(0, -x0), max(0, -y0)
-    dx0, dy0 = max(0, x0), max(0, y0)
-    w = min(pix.w - sx0, shape_a[1] - dx0)
-    h = min(pix.h - sy0, shape_a[0] - dy0)
-    if w > 0 and h > 0:
-        out[dy0:dy0 + h, dx0:dx0 + w] = src[sy0:sy0 + h, sx0:sx0 + w]
-    return out
+    m = (H[0, 0] * k, H[1, 0] * k, H[0, 1] * k, H[1, 1] * k, H[0, 2] * k, H[1, 2] * k)
+    size = (shape_a[1], shape_a[0])
+    return page.plates(dpi, matrix=m, size=size) if plates else page.render_matrix(m, *size)
 
 
 def flatfield(ref: np.ndarray, smp: np.ndarray, sigma: float = 40) -> np.ndarray:

@@ -24,7 +24,6 @@ from dataclasses import asdict, dataclass, field
 
 import cv2
 import numpy as np
-import pymupdf
 import zxingcpp
 
 from . import align, ocr
@@ -205,13 +204,13 @@ def _cluster(items, rects, near):
 def _text_blocks(page) -> list[dict]:
     """Group words into paragraphs using geometry only.
 
-    MuPDF's own blocks depend on the order drawing commands were written, which
+    A PDF's own text blocks depend on the order drawing commands were written, which
     differs between export tools for identical-looking artwork. Here a line is
     'words side by side on one baseline' and a paragraph is 'lines stacked
     tightly with similar text height', so the same page always segments the
     same way.
     """
-    ws = [(w[0], w[1], w[2], w[3], _norm(w[4])) for w in page.get_text("words") if w[4].strip()]
+    ws = [(w[0], w[1], w[2], w[3], _norm(w[4])) for w in page.words() if w[4].strip()]
     if not ws:
         return []
     rects = [w[:4] for w in ws]
@@ -307,7 +306,7 @@ def compare_language(pa, pb, page_no) -> list[Finding]:
     belongs. Deterministic (Unicode script of the PDF's own text, not OCR or a language-ID model), so
     it only catches a different alphabet, not e.g. French swapped for Spanish - same-script language
     mixups need real language detection and aren't covered here (see README)."""
-    ca, cb = _script_counts(pa.get_text()), _script_counts(pb.get_text())
+    ca, cb = _script_counts(pa.text()), _script_counts(pb.text())
     na, nb = sum(ca.values()), sum(cb.values())
     if na < 20 or nb < 20:  # too little alphabetic text on one side to be confident either way
         return []
@@ -459,6 +458,10 @@ def _decode(img: np.ndarray, dpi: float) -> list[dict]:
         p = r.position
         pts = [p.top_left, p.top_right, p.bottom_right, p.bottom_left]
         xs, ys = [q.x for q in pts], [q.y for q in pts]
+        if min(max(xs) - min(xs), max(ys) - min(ys)) * k < 1.0:
+            # read along a single line of pixels only: a real symbol's bars are found on many scan lines, a phantom
+            # (e.g. a "Codabar" read out of a row of text) on one
+            continue
         out.append(dict(
             text=r.text, format=r.format.name, valid=bool(r.valid), angle=float(r.orientation),
             bbox=[min(xs) * k, min(ys) * k, max(xs) * k, max(ys) * k],
@@ -476,6 +479,12 @@ def _read_codes(img: np.ndarray, dpi: int) -> list[dict]:
     for c in _decode(up, dpi * 1.6):
         if not c["text"] or not c["valid"]:
             continue  # the extra pass may only ADD well-formed symbols; it must never invent a broken one
+        # a symbol the first pass read with a bad check digit, read cleanly here: the clean read wins (a soft edge
+        # misplaced one bar); a symbol that really is broken never reads cleanly at either size
+        bad = next((o for o in out if not o["valid"] and c["format"] == o["format"] and _iou(c["bbox"], o["bbox"]) > 0.5), None)
+        if bad is not None:
+            out[out.index(bad)] = c
+            continue
         if not any(c["text"] == o["text"] and c["format"] == o["format"] and _dist(c["bbox"], o["bbox"]) < 8 * MM for o in out):
             out.append(c)
     return out
@@ -536,7 +545,7 @@ def _printed_digits(code: dict, page) -> tuple[str, list] | None:
     """Digits printed next to a barcode (the human-readable line), read from the text layer.
     Returns (digits, bounding box of those digits) so a mismatch can be localised on the digits too."""
     zone = _pad(code["bbox"], 16)
-    ws = [w for w in page.get_text("words") if re.fullmatch(r"\d+", w[4]) and _inter(w[:4], zone) > 0.5 * _area(w[:4])]
+    ws = [w for w in page.words() if re.fullmatch(r"\d+", w[4]) and _inter(w[:4], zone) > 0.5 * _area(w[:4])]
     if not ws:
         return None
     vertical = abs(code["angle"]) in (90.0, 270.0)
@@ -565,7 +574,7 @@ def compare_barcodes(img_a, img_b, pa, pb, page_no, cfg, raster=False, codes=Non
     out: list[Finding] = []
 
     for side, codes, page, img in (("reference", ca, pa, img_a), ("sample", cb, pb, img_b)):
-        live = bool(page.get_text("words"))
+        live = bool(page.words())
         for c in codes:
             got = _printed_digits(c, page) if live else _ocr_printed_digits(img, c, cfg.dpi)
             digits = re.sub(r"\D", "", c["text"])
@@ -627,7 +636,7 @@ def compare_barcodes(img_a, img_b, pa, pb, page_no, cfg, raster=False, codes=Non
             out.append(Finding("barcode", "scaled", "major", page_no,
                                f"Barcode {a['text']} is {abs(ratio - 1) * 100:.0f}% {'smaller' if ratio < 1 else 'larger'} than the reference (magnification affects scannability)",
                                a_text=a["text"], b_text=b["text"], bbox_a=a["bbox"], bbox_b=b["bbox"], detail=dict(ratio=ratio)))
-    sample_raster = not pb.get_text("words")
+    sample_raster = not pb.words()
     for a in ua:
         if sample_raster and raster:
             out.append(Finding("barcode", "missing", "major", page_no,
@@ -672,7 +681,7 @@ def _caption_strip(img: np.ndarray, code: dict, dpi: float) -> tuple[np.ndarray,
 
 
 def _upright(img: np.ndarray, d) -> np.ndarray:
-    """Turn a crop so text written in direction d (a PyMuPDF line 'dir') reads left to right. Both sides of a
+    """Turn a crop so text written in direction d (a text line's 'dir') reads left to right. Both sides of a
     comparison are turned the same way, so OCR can't read one upward and the other downward ("0249" vs "9420")."""
     if abs(d[1]) > abs(d[0]):
         return cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE if d[1] < 0 else cv2.ROTATE_90_COUNTERCLOCKWISE)
@@ -680,7 +689,7 @@ def _upright(img: np.ndarray, d) -> np.ndarray:
 
 
 def _line_dirs(page) -> list[tuple]:
-    return [(ln["bbox"], ln["dir"]) for blk in page.get_text("dict")["blocks"] for ln in blk.get("lines", [])]
+    return [(ln["bbox"], ln["dir"]) for ln in page.text_lines()]
 
 
 def _dir_at(dirs, r):
@@ -712,32 +721,16 @@ def _ocr_as_live(live: str, o_live: str, o_img: str) -> str:
     return re.sub(r"\d+", lambda m: next(it), live)
 
 
-def compare_fine_print(pa, img_a, img_b, page_no, cfg, explained_pt) -> list[Finding]:
+def compare_fine_print(pa, img_a, img_b, page_no, cfg, explained_pt, sample_dpi: float = 150) -> list[Finding]:
     """Fine print on a resampled image-only sample: the pixel check has to be tolerant there and can miss a
     changed digit or letter in 4-6 pt text. For each small word in the reference's live text, OCR the same spot in
-    the sample AND in a copy of the reference degraded to scan quality. Only when the degraded reference still
-    reads correctly but the sample reads differently is it reported - so a plain OCR misread can't raise an alarm.
-    Numbers come first (a wrong number is critical); words of 3+ letters in 5 pt or larger are checked after them."""
+    the sample AND in a copy of the reference degraded to the sample's resolution. Only when the degraded reference
+    still reads correctly but the sample reads differently is it reported - so a plain OCR misread can't raise an
+    alarm. Numbers come first (a wrong number is critical); words of 3+ letters in 5 pt or larger are checked after them."""
     if not (cfg.ocr and ocr.available()):
         return []
     k = cfg.dpi / 72
-    nums, words, seen = [], [], {}
-    for blk in pa.get_text("dict")["blocks"]:
-        for ln in blk.get("lines", []):
-            for sp in ln["spans"]:
-                if sp["size"] >= 7:
-                    continue
-                for w in pa.get_text("words", clip=pymupdf.Rect(sp["bbox"])):
-                    if any(_inter(list(w[:4]), e) > 0 for e in explained_pt):
-                        continue
-                    seen[w[4]] = seen.get(w[4], 0) + 1
-                    if seen[w[4]] > 4:
-                        continue  # repeated cells: a handful of each is enough, and keep the page fast
-                    if re.search(r"\d", w[4]):
-                        nums.append((w, sp, ln["dir"]))
-                    elif sp["size"] >= 5 and len(re.sub(r"[^\w]|\d|_", "", w[4])) >= 3:  # below 5 pt OCR misreads letters ("soflgels")
-                        words.append((w, sp, ln["dir"]))
-    # OCR is the slow step: check only the letter words whose pixels differ most from the reference
+    # OCR is the slow step: check the words whose pixels differ most from the reference first
     blur = lambda im: cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_RGB2GRAY), (0, 0), 1.5).astype(np.int16)
     ga, gb = blur(img_a), blur(img_b)
 
@@ -745,7 +738,28 @@ def compare_fine_print(pa, img_a, img_b, page_no, cfg, explained_pt) -> list[Fin
         x0, y0, x1, y1 = (max(0, int(v * k)) for v in w[:4])
         ink = (ga[y0:y1, x0:x1] < 200) | (gb[y0:y1, x0:x1] < 200)
         return float(np.abs(ga[y0:y1, x0:x1] - gb[y0:y1, x0:x1])[ink].mean()) if ink.any() else 0.0
-    words = sorted(words, key=lambda c: -score(c[0]))[:8]
+    nums, words, seen = [], [], {}
+    for ln in pa.text_lines():
+        for sp in ln["spans"]:
+            if sp["size"] >= 7:
+                continue
+            for w in pa.words(clip=sp["bbox"]):
+                if any(_inter(list(w[:4]), e) > 0 for e in explained_pt):
+                    continue
+                seen.setdefault(w[4], []).append((score(w), w, sp, ln["dir"]))
+    for occ in seen.values():
+        # repeated cells (a blister's 14 lot numbers): a handful of each is enough to keep the page fast, but the
+        # handful that differ most from the reference, not the first ones in reading order - an edited cell can be any
+        for s, w, sp, d in sorted(occ, key=lambda o: -o[0])[:4]:
+            if re.search(r"\d", w[4]):
+                nums.append((s, w, sp, d))
+            elif sp["size"] >= 5 and len(re.sub(r"[^\w]|\d|_", "", w[4])) >= 3:  # below 5 pt OCR misreads letters ("soflgels")
+                words.append((s, w, sp, d))
+    nums = [c[1:] for c in sorted(nums, key=lambda c: -c[0])]
+    words = [c[1:] for c in sorted(words, key=lambda c: -c[0])[:8]]
+    # degrade the reference to the sample's own resolution: blurring a 300 dpi copy's reference down to 150 dpi
+    # makes 4 pt text unreadable there, and the check then skips it
+    shrink = min(1.0, max(0.25, sample_dpi / cfg.dpi))
     out: list[Finding] = []
     for w, sp, d in nums[:60] + words:
         numeric = bool(re.search(r"\d", w[4]))
@@ -764,15 +778,18 @@ def compare_fine_print(pa, img_a, img_b, page_no, cfg, explained_pt) -> list[Fin
         ca, cb = img_a[y0:y1, x0:x1], img_b[y0:y1, x0:x1]
         if ca.size == 0 or cb.size == 0:
             continue
-        sm = cv2.resize(ca, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)  # ~150 dpi, like the scan
-        deg = cv2.resize(sm, (ca.shape[1], ca.shape[0]), interpolation=cv2.INTER_LINEAR)
+        if shrink < 0.95:
+            sm = cv2.resize(ca, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+            deg = cv2.resize(sm, (ca.shape[1], ca.shape[0]), interpolation=cv2.INTER_LINEAR)
+        else:
+            deg = ca
         up = lambda im: cv2.resize(im, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
         ra = key(ocr.read(up(_upright(deg, d)), 0.3))
         rb_raw = ocr.read(up(_upright(cb, d)), 0.3)
         rb = key(rb_raw)
         # same length: a changed character, not a partial read of a smudged word
-        if ra == want and rb and len(rb) == len(want) and rb != want and not numeric:
-            # a letter misread ("softgels" -> "soflgels") flips between zoom levels; a real edit reads the same
+        if ra == want and rb and len(rb) == len(want) and rb != want:
+            # a misread ("softgels" -> "soflgels", a soft "9" -> "6") flips between zoom levels; a real edit reads the same
             if key(ocr.read(cv2.resize(_upright(cb, d), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC), 0.3)) != rb:
                 continue
         if ra == want and rb and len(rb) == len(want) and rb != want:
@@ -810,12 +827,12 @@ def _drawing_colors(page) -> list[dict]:
     """Fill/stroke colour of each vector shape, exactly as the PDF specifies it was painted -
     not sampled from the raster, so it isn't diluted by antialiasing or blur."""
     out = []
-    for d in page.get_drawings():
-        r = d.get("rect")
-        if r is None or r.is_empty:
+    for d in page.drawings():
+        r = d["rect"]
+        if r.is_empty:
             continue
-        fill = tuple(round(c * 255, 1) for c in d["fill"]) if d.get("fill") is not None else None
-        stroke = tuple(round(c * 255, 1) for c in d["color"]) if d.get("color") is not None else None
+        fill = tuple(round(c * 255, 1) for c in d["fill"]) if d["fill"] is not None else None
+        stroke = tuple(round(c * 255, 1) for c in d["stroke"]) if d["stroke"] is not None else None
         if fill is None and stroke is None:
             continue
         out.append(dict(rect=(r.x0, r.y0, r.x1, r.y1), fill=fill, stroke=stroke))
@@ -895,17 +912,14 @@ _BRL_LETTERS = {
 def _braille_dots(page) -> list[tuple]:
     """Centres of small, dark, round filled shapes - what a braille dot looks like as a vector
     drawing. Works off the PDF's own paint commands, not a raster blob search. Restricted to
-    circle-drawn shapes (bezier 'c' items) so it can't mistake barcode module squares (DataMatrix,
-    QR - drawn as plain rectangles, 're') for braille."""
+    circle-drawn shapes (bezier curves only) so it can't mistake barcode module squares (DataMatrix,
+    QR - drawn as plain rectangles) for braille."""
     out = []
-    for d in page.get_drawings():
-        if d.get("fill") is None:
+    for d in page.drawings():
+        if d["fill"] is None or not d["curves_only"]:
             continue
-        items = d.get("items") or []
-        if not items or any(it[0] != "c" for it in items):
-            continue
-        r = d.get("rect")
-        if r is None or r.is_empty:
+        r = d["rect"]
+        if r.is_empty:
             continue
         w, h = r.width, r.height
         if w <= 0 or h <= 0 or w > 5 or h > 5 or abs(w - h) > 0.6 * max(w, h):
@@ -991,7 +1005,7 @@ def compare_braille(pa, pb, page_no) -> list[Finding]:
 
 # ── 5. layers (OCG) ───────────────────────────────────────────────────────
 def _layer_region(page, name):
-    rects = [(r.x0, r.y0, r.x1, r.y1) for d in page.get_drawings() if d.get("layer") == name for r in [d.get("rect")] if r and not r.is_empty]
+    rects = [tuple(d["rect"]) for d in page.drawings() if d["layer"] == name and not d["rect"].is_empty]
     return _union(rects)
 
 
@@ -1000,8 +1014,8 @@ def compare_layers(A, B, pa, pb, page_no) -> list[Finding]:
     directly from each PDF's structure rather than inferred from what happened to be visible when
     rendered. The bbox (where available) is the union of this page's content tagged with that layer,
     so it can be matched to the same ground-truth region a pixel-only check would also land on."""
-    la = {c["text"]: bool(c["on"]) for c in A.layer_ui_configs()}
-    lb = {c["text"]: bool(c["on"]) for c in B.layer_ui_configs()}
+    la = {c["name"]: bool(c["on"]) for c in A.layers()}
+    lb = {c["name"]: bool(c["on"]) for c in B.layers()}
     out: list[Finding] = []
     for name in sorted(set(la) - set(lb)):
         r = _layer_region(pa, name)
@@ -1020,8 +1034,7 @@ def compare_layers(A, B, pa, pb, page_no) -> list[Finding]:
 
 # ── 6. visual ─────────────────────────────────────────────────────────────
 def _render(page, dpi) -> np.ndarray:
-    pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
-    return np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, 3).copy()
+    return page.render(dpi)
 
 
 def _canvas(a, b):
@@ -1092,10 +1105,19 @@ def _pair_noise(a: np.ndarray, b: np.ndarray, tile: int = 48) -> float:
     return float(np.percentile(vals, 75)) if vals.size else 0.0
 
 
+def _image_dpi(page) -> float:
+    """Resolution of an image-only page: pixels per inch of its largest placed picture (150 when it has none)."""
+    best = None
+    for im in page.images():
+        x0, y0, x1, y1 = im["bbox"]
+        if x1 - x0 > 1 and (best is None or (x1 - x0) * (y1 - y0) > best[0]):
+            best = ((x1 - x0) * (y1 - y0), im["width"] * 72 / (x1 - x0))
+    return best[1] if best else 150.0
+
+
 def _is_jpeg(page) -> bool:
     """An image-only page whose picture is stored as JPEG (lossy colour), not PNG / Flate (lossless)."""
-    doc = page.parent
-    return any(doc.xref_get_key(im[0], "Filter")[1] in ("/DCTDecode", "/JPXDecode") for im in page.get_images(full=True))
+    return any(f in ("DCTDecode", "JPXDecode") for im in page.images() for f in im["filters"])
 
 
 def _tile_level(val: np.ndarray, msk: np.ndarray, tile: int = 96) -> float:
@@ -1170,18 +1192,17 @@ def _clean_move(res: tuple[float, int], cfg: Config) -> bool:
 def _styles(page, rect_pt, k: float = 1.0):
     """(size, font) of the text in a rect. k rescales sizes, so a sample printed at 98.5% compares as unscaled."""
     out = set()
-    for blk in page.get_text("dict", clip=pymupdf.Rect(*rect_pt))["blocks"]:
-        for ln in blk.get("lines", []):
-            for sp in ln["spans"]:
-                if sp["text"].strip():
-                    out.add((round(sp["size"] * k, 1), sp["font"]))
+    for ln in page.text_lines(clip=rect_pt):
+        for sp in ln["spans"]:
+            if sp["text"].strip():
+                out.add((round(sp["size"] * k, 1), sp["font"]))
     return out
 
 
 def compare_visual(img_a, img_b, pa, pb, page_no, explained_pt, cfg, raster, noise=None, Hinv=None, size_k: float = 1.0, registered=False,
                    jpeg=False) -> tuple[list[Finding], np.ndarray, dict]:
     k = cfg.dpi / 72
-    text_page = pa if pa.get_text("words") else (pb if pb.get_text("words") else None)
+    text_page = pa if pa.words() else (pb if pb.words() else None)
     a, b = _canvas(img_a, img_b)
     de_raw = lab_dist(a, b)
     thr = None
@@ -1206,10 +1227,15 @@ def compare_visual(img_a, img_b, pa, pb, page_no, explained_pt, cfg, raster, noi
         # texture-safe threshold alone would miss (e.g. a subtle ΔE~5 recolour of an icon or band).
         # "flat" is measured directly as local variance, not inferred from edge detection, so it
         # isn't fooled by soft photo gradients or dense small patterns that have no hard edge at all.
-        gray = cv2.cvtColor(((a.astype(np.int16) + b.astype(np.int16)) // 2).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        avg = ((a.astype(np.int16) + b.astype(np.int16)) // 2).astype(np.uint8)
+        gray = cv2.cvtColor(avg, cv2.COLOR_RGB2GRAY).astype(np.float32)
         win = max(3, 2 * int(3 * cfg.raster_blur) + 1)
-        mean = cv2.blur(gray, (win, win))
-        local_var = cv2.blur(gray * gray, (win, win)) - mean * mean
+        # per colour channel, not on grey: a pink shape on a green ground can be the same brightness, and its edge
+        # must not count as flat colour (where the tight threshold would flag the edge's resampling as a recolour)
+        local_var = np.zeros(gray.shape, np.float32)
+        for ch in cv2.split(avg.astype(np.float32)):
+            mean = cv2.blur(ch, (win, win))
+            local_var = np.maximum(local_var, cv2.blur(ch * ch, (win, win)) - mean * mean)
         flat = local_var < cfg.raster_flat_var
         # how noisy is THIS copy? JPEG, another dpi or a sub-pixel shift leave a halo on every edge (ΔE ~15-20 on
         # a 200 dpi or shifted copy) and speckle in flat colour (ΔE ~8 raw on a 300 dpi JPEG); a fixed threshold
@@ -1292,7 +1318,7 @@ def compare_visual(img_a, img_b, pa, pb, page_no, explained_pt, cfg, raster, noi
         Hb = np.linalg.inv(Hinv) if (Hinv is not None and text_page is pb) else None
         dirs = _line_dirs(text_page)
         W = []
-        for w in text_page.get_text("words"):
+        for w in text_page.words():
             r = align.map_rect(Hb, list(w[:4])) if Hb is not None else list(w[:4])
             W.append(dict(px=[int(r[0] * k), int(r[1] * k), int(math.ceil(r[2] * k)), int(math.ceil(r[3] * k))],
                           text=w[4], key=tuple(w[5:8]), dir=_dir_at(dirs, w[:4])))
@@ -1393,7 +1419,7 @@ def compare_visual(img_a, img_b, pa, pb, page_no, explained_pt, cfg, raster, noi
                 ref_txt = " ".join(w["text"] for w in ws)
             else:
                 clip = align.map_rect(Hinv, rect) if (Hinv is not None and text_page is pb) else rect
-                ref_txt = " ".join(w[4] for w in text_page.get_text("words", clip=pymupdf.Rect(*clip)))
+                ref_txt = " ".join(w[4] for w in text_page.words(clip=clip))
             if ref_txt:
                 msg += f'; live text in the {"reference" if text_page is pa else "sample"} at this spot: "{ref_txt}"'
                 if re.search(r"\d", ref_txt):
@@ -1447,8 +1473,7 @@ def compare_visual(img_a, img_b, pa, pb, page_no, explained_pt, cfg, raster, noi
 
 # ── 6b. ink separations (CMYK plates) ─────────────────────────────────────
 def _cmyk(page, dpi: int) -> np.ndarray:
-    pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csCMYK, alpha=False)
-    return np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, 4)
+    return page.plates(dpi)
 
 
 def _pct(v) -> str:
@@ -1456,13 +1481,13 @@ def _pct(v) -> str:
 
 
 def compare_separations(pa, pb, page_no, cfg, H=None) -> list[Finding]:
-    """Render both pages to CMYK and compare each ink plate (cyan, magenta, yellow, black) on its own. This sees
+    """Separate both pages into ink plates and compare each one (cyan, magenta, yellow, black) on its own. This sees
     what a screen (RGB) comparison can't: a K-only black rebuilt as rich black, a colour rebuilt from different
     inks, a plate that went missing - all of which can look identical on screen and print differently."""
     dpi = cfg.separation_dpi
     ca, cb = _cmyk(pa, dpi), _cmyk(pb, dpi)
     if H is not None:
-        cb = align.render_aligned(pb, H, ca.shape, dpi, colorspace=pymupdf.csCMYK, border=0)
+        cb = align.render_aligned(pb, H, ca.shape, dpi, plates=True)
     if ca.shape != cb.shape:
         return []
     if H is not None:  # resampled: compare smoothed plates so interpolation at edges and in photos isn't a "change"
@@ -1493,7 +1518,7 @@ def compare_separations(pa, pb, page_no, cfg, H=None) -> list[Finding]:
                 + "): looks the same on screen, prints differently - fine text in rich black risks misregistration") if rich \
             else f"{', '.join({'C': 'cyan', 'M': 'magenta', 'Y': 'yellow', 'K': 'black'}[c] for c in names)} plate changed"
         rect = [x * k, y * k, (x + w) * k, (y + h) * k]
-        if H is not None and any(_inter(rect, _pad(list(im["bbox"]), 2)) > 0.3 * _area(rect) for im in pa.get_image_info()):
+        if H is not None and any(_inter(rect, _pad(list(im["bbox"]), 2)) > 0.3 * _area(rect) for im in pa.images()):
             continue  # a placed picture resampled by the realignment; picture content is the visual check's job
         out.append(Finding("color", "separation_changed", "major", page_no,
                            f"Ink separations differ, {what}: CMYK {_pct(va)} → {_pct(vb)} %",
@@ -1526,7 +1551,7 @@ def compare_structure(pa, pb, page_no, cfg, raster=False, H=None) -> list[Findin
                                "(the die-line / cutting geometry is defined here)"))
 
     def unembedded(page):
-        return {f[3] for f in page.get_fonts() if f[1] == "n/a"}
+        return page.unembedded_fonts()
     new = sorted(unembedded(pb) - unembedded(pa))
     if new:
         out.append(Finding("structure", "font_not_embedded", "minor", page_no,
@@ -1535,7 +1560,7 @@ def compare_structure(pa, pb, page_no, cfg, raster=False, H=None) -> list[Findin
 
     def images(page):
         res = []
-        for im in page.get_image_info():
+        for im in page.images():
             bb = im["bbox"]
             w_in = (bb[2] - bb[0]) / 72
             if w_in > 0.05 and im.get("width"):
@@ -1560,52 +1585,15 @@ def compare_structure(pa, pb, page_no, cfg, raster=False, H=None) -> list[Findin
 def _tiny_text(page, limit: float = 6.0) -> int:
     """Number of text spans set smaller than `limit` pt (fine print: lot/expiry lines, legal text)."""
     n = 0
-    for blk in page.get_text("dict")["blocks"]:
-        for ln in blk.get("lines", []):
-            for sp in ln["spans"]:
-                if sp["text"].strip() and sp["size"] < limit:
-                    n += 1
+    for ln in page.text_lines():
+        for sp in ln["spans"]:
+            if sp["text"].strip() and sp["size"] < limit:
+                n += 1
     return n
 
 
-_REF = re.compile(r"(\d+) 0 R")
-_SEP = re.compile(r"/Separation\s*/([^\s/\[\]<>()]+)")
-_DEVN = re.compile(r"/DeviceN\s*\[([^\]]*)\]")
-
-
-def _inks(page) -> tuple[set, dict]:
-    """Spot colours (Separation / DeviceN names) and overprint settings reachable from a page's resources,
-    read from the PDF objects themselves - these never show up in an RGB render."""
-    doc = page.parent
-    typ, val = doc.xref_get_key(page.xref, "Resources")
-    todo = [int(x) for x in _REF.findall(val)] if typ == "xref" else []
-    text = [val] if typ == "dict" else []
-    todo += [int(x) for x in _REF.findall(val)] if typ == "dict" else []
-    seen: set[int] = set()
-    while todo and len(seen) < 4000:
-        x = todo.pop()
-        if x in seen or x <= 0 or x >= doc.xref_length():
-            continue
-        seen.add(x)
-        try:
-            o = doc.xref_object(x, compressed=True)
-        except Exception:
-            continue
-        if "/Type/Page" in o.replace(" ", "") and "/Pages" not in o:
-            continue
-        text.append(o)
-        todo += [int(r) for r in _REF.findall(o)]
-    blob = chr(10).join(text)
-    dec = lambda n: re.sub(r"#([0-9A-Fa-f]{2})", lambda m: chr(int(m.group(1), 16)), n)
-    spots = {dec(n) for n in _SEP.findall(blob)} | {dec(n) for grp in _DEVN.findall(blob) for n in re.findall(r"/([^\s/]+)", grp)}
-    spots -= {"All", "None", "Cyan", "Magenta", "Yellow", "Black"}
-    op = dict(on=len(re.findall(r"/OP\s*true", blob)) + len(re.findall(r"/op\s*true", blob)),
-              off=len(re.findall(r"/OP\s*false", blob)) + len(re.findall(r"/op\s*false", blob)))
-    return spots, op
-
-
 def compare_inks(pa, pb, page_no, flat_a=False, flat_b=False) -> list[Finding]:
-    (sa, oa), (sb, ob) = _inks(pa), _inks(pb)
+    (sa, oa), (sb, ob) = pa.inks(), pb.inks()
     out: list[Finding] = []
     # an image-only (flattened) file has no spot inks or overprint at all, so every ink on the other side would be
     # reported "removed" / "added": one finding per ink, all saying the file was flattened. Say that once instead.
@@ -1637,12 +1625,11 @@ def compare_inks(pa, pb, page_no, flat_a=False, flat_b=False) -> list[Finding]:
 
 
 def _page_text(page) -> str:
-    return " ".join(w[4] for w in page.get_text("words"))[:2500]
+    return " ".join(w[4] for w in page.words())[:2500]
 
 
 def _thumb(page) -> np.ndarray:
-    pix = page.get_pixmap(dpi=12, alpha=False, colorspace=pymupdf.csGRAY)
-    im = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w)
+    im = page.render(12, gray=True)
     return cv2.resize(im, (24, 32), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
@@ -1744,7 +1731,12 @@ def _group_repeats(findings: list[Finding]) -> list[Finding]:
             ta, tb = ta[:-1], tb[:-1]
         while len(ta) > 1 and len(tb) > 1 and _squash(ta[0]) == _squash(tb[0]):
             ta, tb = ta[1:], tb[1:]
-        key = (f.page, f.kind, _squash(" ".join(ta)), _squash(" ".join(tb)))
+        tb_key = _squash(" ".join(tb))
+        if f.category == "graphic" and re.search(r"\d", tb_key):
+            # read by OCR, the same new value can come out as "30°C." in one spot and "30℃ C." in another: the same
+            # reference text changed to the same numbers is the same edit
+            tb_key = "#" + "".join(re.findall(r"\d+", tb_key))
+        key = (f.page, f.kind, _squash(" ".join(ta)), tb_key)
         g = first.get(key)
         if g is None:
             first[key] = f
@@ -1772,14 +1764,14 @@ def _spelling(A, B, pairs, findings, deck_paras, coverage, page_H=None) -> list[
     pw = spelling.product_words()
     vocab = set(pw)
     for page in A:
-        vocab |= {w.casefold() for w in spelling.words(page.get_text())}
+        vocab |= {w.casefold() for w in spelling.words(page.text())}
     for t in deck_paras:
         vocab |= {w.casefold() for w in spelling.words(t)}
     out: list[Finding] = []
     by_page = {c["page"]: c for c in coverage}
     for p, pj in pairs:
         pb = B[pj]
-        live = pb.get_text("words")
+        live = pb.words()
         if not live:
             by_page[p]["checks"].append(dict(name="Spelling", status="skipped", note="no text layer to read"))
             continue
@@ -1870,7 +1862,7 @@ def compare(path_a: str, path_b: str, cfg: Config | None = None, keep_images: bo
             findings.append(Finding("structure", "page_size", "major", p,
                                     f"Page size differs: {pa.rect.width / MM:.1f} x {pa.rect.height / MM:.1f} mm → {pb.rect.width / MM:.1f} x {pb.rect.height / MM:.1f} mm"))
         img_a, img_b = _render(pa, cfg.dpi), _render(pb, cfg.dpi)
-        has_a, has_b = bool(pa.get_text("words")), bool(pb.get_text("words"))
+        has_a, has_b = bool(pa.words()), bool(pb.words())
         no_text = not (has_a and has_b)
         # sub-pixel resampling differs when the page size differs, so use the looser image tolerance there too
         raster = no_text or size_differs
@@ -1966,7 +1958,7 @@ def compare(path_a: str, path_b: str, cfg: Config | None = None, keep_images: bo
             code_f += compare_captions(img_a, img_b, codes, p, cfg)
             explained += [r for f in code_f if f.kind == "caption_changed" for r in (f.bbox_a, f.bbox_b) if r]
         if vraster and noise >= 1.0 and has_a and not has_b and not photo:
-            fp_f = compare_fine_print(pa, img_a, img_b, p, cfg, explained)
+            fp_f = compare_fine_print(pa, img_a, img_b, p, cfg, explained, _image_dpi(pb))
             code_f += fp_f
             explained += [f.bbox_a for f in fp_f]
         vcfg = dataclasses.replace(cfg, raster_blur=cfg.raster_blur * 2, raster_delta_e=cfg.raster_delta_e * 1.6,
@@ -1998,7 +1990,7 @@ def compare(path_a: str, path_b: str, cfg: Config | None = None, keep_images: bo
                                       message=f"Page {p + 1}: the image-only copy was resampled (noise {vstats['noise']:.0f}), and the live-text file has {tiny} text run(s) under 6 pt. "
                                               "A change to text that small can be missed by the pixel comparison; check fine print by eye or request live-text artwork."))
         n_brl = (len(_decode_braille(_braille_dots(pa))), len(_decode_braille(_braille_dots(pb)))) if not raster else None
-        n_layers = (len(A.layer_ui_configs()), len(B.layer_ui_configs())) if not raster else None
+        n_layers = (len(A.layers()), len(B.layers())) if not raster else None
         nshape = sum(1 for _ in _drawing_colors(pa))
         mode = "image-only" if (not has_a and not has_b) else ("mixed" if no_text else "live text")
         why = "no text layer" if no_text else "page sizes differ"

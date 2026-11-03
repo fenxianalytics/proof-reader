@@ -1,0 +1,5 @@
+# Only for the scripts that GENERATE test material on a developer's machine (make_*.py, mutate.py,
+# newdesigns.py, samplegen/). The app itself never imports these.
+# PyMuPDF is AGPL-3.0: fine for internal tooling, never ship it in the product or a hosted copy.
+-r requirements.txt
+pymupdf

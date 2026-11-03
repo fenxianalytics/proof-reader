@@ -10,3 +10,12 @@ _preview/
 language_tests/
 *.pdf
 !examples/**/*.pdf
+# developer-only test generators (need requirements-dev.txt, not part of the app)
+make_*.py
+mutate.py
+newdesigns.py
+bench_scan.py
+scansim.py
+samplegen/
+customer_samples/
+real/

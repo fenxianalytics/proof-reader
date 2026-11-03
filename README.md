@@ -181,6 +181,9 @@ python make_demo.py      # demo/*.html (offline reports) + demo/DEMO_SCRIPT.md (
 ```
 app.py                 web app (FastAPI)
 proofer/compare.py     comparison engine
+proofer/pdf.py         everything read from a PDF: text, renders, shapes, layers, inks (PDFium + pikepdf)
+proofer/separations.py C/M/Y/K ink plates, PDF functions, colour-managed Lab
+proofer/fonts/         faces for unembedded Helvetica / Times / Courier (TeX Gyre, GUST Font License)
 proofer/copydeck.py    approved-text check
 proofer/spelling.py    spell check
 proofer/ocr.py         OCR wrapper (optional dependency)
@@ -191,6 +194,18 @@ evaluate.py            answer-key scoring
 mutate.py              mutation testing
 make_demo.py           demo pack
 ```
+
+## Licences
+
+Fenxi Proofer is proprietary. Everything the app installs (`requirements.txt`) is under a permissive licence
+(MIT, BSD, Apache-2.0, MPL-2.0 for pikepdf, the GUST Font License for the bundled fonts) - nothing GPL / AGPL. The
+PDF engine is PDFium (Google's, via pypdfium2) with pikepdf for the PDF objects. `python third_party_licenses.py`
+writes `THIRD_PARTY_LICENSES.txt` (every package, its licence and its notice files - ship it with the product) and
+`--check` fails if a copyleft licence ever creeps in.
+
+The scripts that *generate* test material (`make_*.py`, `mutate.py`, `newdesigns.py`, `bench_scan.py`,
+`samplegen/`) still use PyMuPDF, which is AGPL: install them with `requirements-dev.txt`, on a developer's machine
+only. They are not part of the app and are kept out of the Docker image.
 
 ## Roadmap
 

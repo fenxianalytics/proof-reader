@@ -6,12 +6,14 @@ file hashes). The original page content is untouched; only annotations and the s
 """
 from __future__ import annotations
 
+import io
 from datetime import datetime
 
 import numpy as np
-import pymupdf
+import pikepdf
+from pikepdf import Array, Dictionary, Name, String
 
-from .imaging import open_pdf
+from .pdf import Document
 
 COL = {"critical": (0.9, 0.16, 0.11), "major": (0.88, 0.48, 0.0), "minor": (0.72, 0.53, 0.04), "info": (0.48, 0.48, 0.53), "mark": (0.48, 0.36, 0.96)}
 
@@ -27,53 +29,80 @@ def _inv_map(H, r):
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def build(sample_pdf: str, payload: dict) -> bytes:
-    doc = open_pdf(sample_pdf)
-    pages = {pg["index"]: pg for pg in payload["pages"]}
-    reviews = payload.get("reviews") or {}
-    for f in payload["findings"]:
-        if f["severity"] == "info" and f["kind"] != "variable_data":
-            continue
-        pg = pages.get(f["page"])
-        if pg is None:
-            continue
-        spage = pg.get("sample_page", f["page"])
-        if spage >= len(doc):
-            continue
-        box = f.get("bbox_b") or f.get("bbox_a")
-        if not box:
-            continue
-        page = doc[spage]
-        rv = reviews.get(str(f["id"]), {})
-        # the same edit repeated on the page is one finding with a box on every spot
-        for box in [box] + list((f.get("detail") or {}).get("also_at") or []):
-            # findings are reported in the reference's frame; a registered page is mapped back onto the sample's own
-            r = (pymupdf.Rect(_inv_map(pg.get("H"), box)) + (-2, -2, 2, 2)) & page.rect
-            if r.is_empty:
-                continue
-            a = page.add_rect_annot(r)
-            a.set_colors(stroke=COL["mark"])
-            a.set_border(width=1.4)
-            a.set_opacity(0.9)
-            status = f" [{rv['decision']}{' by ' + rv['reviewer'] if rv.get('reviewer') else ''}]" if rv.get("decision", "pending") != "pending" else ""
-            a.set_info(title=f"#{f['id']} {f['severity'].upper()} {f['category']}/{f['kind']}{status}",
-                       content=f"{f['message']}\n\nWhy: {f.get('why', '')}" + (f"\n\nReviewer note: {rv['note']}" if rv.get("note") else ""))
-            a.update()
-            lab = pymupdf.Rect(r.x0, max(0, r.y0 - 9), r.x0 + 6 + 5 * len(str(f["id"])), max(9, r.y0))
-            t = page.add_freetext_annot(lab, str(f["id"]), fontsize=6.5, text_color=(1, 1, 1), fill_color=COL["mark"], align=1)
-            t.set_info(title=f"#{f['id']}", content=f["message"])
-            t.update()
-    # summary page at the front
-    sp = doc.new_page(0, width=595, height=842)
+def _c(rgb) -> str:
+    return " ".join(f"{v:.3f}" for v in rgb)
+
+
+def _user_rect(page, r) -> list[float]:
+    """A box in the displayed page frame as a PDF /Rect in user space."""
+    pts = [page.to_user(x, y) for x, y in ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3]))]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _appearance(pdf, rect, ops: str, resources=None):
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    ap = pikepdf.Stream(pdf, ops.encode("latin-1"))
+    ap.Type, ap.Subtype = Name("/XObject"), Name("/Form")
+    ap.BBox = Array([0, 0, w, h])
+    if resources is not None:
+        ap.Resources = resources
+    return pdf.make_indirect(ap)
+
+
+def _box_annot(pdf, rect, title, content):
+    w, h, bw = rect[2] - rect[0], rect[3] - rect[1], 1.4
+    gs = Dictionary(GS0=Dictionary(Type=Name("/ExtGState"), CA=0.9, ca=0.9))
+    ap = _appearance(pdf, rect, f"/GS0 gs {bw} w {_c(COL['mark'])} RG {bw / 2:.2f} {bw / 2:.2f} {w - bw:.2f} {h - bw:.2f} re S",
+                     Dictionary(ExtGState=gs))
+    return pdf.make_indirect(Dictionary(
+        Type=Name("/Annot"), Subtype=Name("/Square"), Rect=Array(rect), C=Array(list(COL["mark"])), CA=0.9,
+        BS=Dictionary(W=bw), F=4, T=String(title), Contents=String(content), M=String(_pdf_date()),
+        AP=Dictionary(N=ap)))
+
+
+def _label_annot(pdf, rect, text, content):
+    w, h = rect[2] - rect[0], rect[3] - rect[1]
+    size = 6.5
+    tw = 0.556 * size * len(text)  # Helvetica digits are 0.556 em wide
+    font = Dictionary(Helv=Dictionary(Type=Name("/Font"), Subtype=Name("/Type1"), BaseFont=Name("/Helvetica"),
+                                      Encoding=Name("/WinAnsiEncoding")))
+    ops = (f"{_c(COL['mark'])} rg 0 0 {w:.2f} {h:.2f} re f BT /Helv {size} Tf 1 1 1 rg "
+           f"{max(0.5, (w - tw) / 2):.2f} {max(0.5, (h - size * 0.72) / 2):.2f} Td ({text}) Tj ET")
+    ap = _appearance(pdf, rect, ops, Dictionary(Font=font))
+    return pdf.make_indirect(Dictionary(
+        Type=Name("/Annot"), Subtype=Name("/FreeText"), Rect=Array(rect), F=4, Contents=String(content[1]),
+        T=String(content[0]), DA=String(f"/Helv {size} Tf 1 1 1 rg"), Q=1,
+        C=Array(list(COL["mark"])), BS=Dictionary(W=0), M=String(_pdf_date()), AP=Dictionary(N=ap)))
+
+
+def _pdf_date() -> str:
+    return datetime.now().strftime("D:%Y%m%d%H%M%S")
+
+
+def _summary_page(payload: dict, reviews: dict) -> bytes:
+    """The summary page (A4) as a one-page PDF, drawn with ReportLab."""
+    from reportlab.lib.utils import simpleSplit
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    cv = canvas.Canvas(buf, pagesize=(595, 842))
     c, y = payload["counts"], 60
     so = payload.get("signoff")
+    fonts = {"helv": "Helvetica", "hebo": "Helvetica-Bold"}
 
     def line(txt, size=10, font="helv", color=(0, 0, 0), gap=6):
         nonlocal y
         txt = txt.replace("→", "->").replace("²", "2").replace("≥", ">=").replace("≤", "<=")  # base-14 fonts lack these
-        rc = sp.insert_textbox(pymupdf.Rect(50, y, 545, y + 400), txt, fontsize=size, fontname=font, color=color)
-        used = 400 - rc if rc >= 0 else 400
-        y += min(used, 400) + gap
+        fn = fonts[font]
+        rows = [r for para in txt.split("\n") for r in (simpleSplit(para, fn, size, 495) or [""])]
+        lh = size * 1.16
+        rows = rows[:max(1, int(400 // lh))]
+        cv.setFont(fn, size)
+        cv.setFillColorRGB(*color)
+        for i, row in enumerate(rows):
+            cv.drawString(50, 842 - (y + size * 0.93 + i * lh), row)
+        y += min(len(rows) * lh, 400) + gap
 
     def clip(txt, n):
         # cut long messages at a word boundary and say so, never mid-word ("by eye o")
@@ -101,4 +130,50 @@ def build(sample_pdf: str, payload: dict) -> bytes:
     line(f"Engine v{payload['engine']['version']} · {payload['engine'].get('profile', 'Standard')} profile · {payload['engine']['dpi']} dpi · "
          f"generated {datetime.now().strftime('%Y-%m-%d %H:%M')}\nSHA-256 reference {sh.get('ref', 'n/a')}\nSHA-256 sample {sh.get('sample', 'n/a')}",
          6.5, color=(0.45, 0.45, 0.5))
-    return doc.tobytes(garbage=1, deflate=True)
+    cv.showPage()
+    cv.save()
+    return buf.getvalue()
+
+
+def build(sample_pdf: str, payload: dict) -> bytes:
+    doc = Document.open(sample_pdf)
+    pdf = pikepdf.open(io.BytesIO(doc.data))
+    pages = {pg["index"]: pg for pg in payload["pages"]}
+    reviews = payload.get("reviews") or {}
+    for f in payload["findings"]:
+        if f["severity"] == "info" and f["kind"] != "variable_data":
+            continue
+        pg = pages.get(f["page"])
+        if pg is None:
+            continue
+        spage = pg.get("sample_page", f["page"])
+        if spage >= len(doc):
+            continue
+        box = f.get("bbox_b") or f.get("bbox_a")
+        if not box:
+            continue
+        page = doc[spage]
+        pw, ph = page.rect.width, page.rect.height
+        rv = reviews.get(str(f["id"]), {})
+        annots = pdf.pages[spage].obj.get("/Annots")
+        if annots is None:
+            pdf.pages[spage].obj.Annots = annots = Array()
+        # the same edit repeated on the page is one finding with a box on every spot
+        for box in [box] + list((f.get("detail") or {}).get("also_at") or []):
+            # findings are reported in the reference's frame; a registered page is mapped back onto the sample's own
+            b = _inv_map(pg.get("H"), box)
+            r = [max(0.0, b[0] - 2), max(0.0, b[1] - 2), min(pw, b[2] + 2), min(ph, b[3] + 2)]
+            if r[2] <= r[0] or r[3] <= r[1]:
+                continue
+            status = f" [{rv['decision']}{' by ' + rv['reviewer'] if rv.get('reviewer') else ''}]" if rv.get("decision", "pending") != "pending" else ""
+            annots.append(_box_annot(pdf, _user_rect(page, r), f"#{f['id']} {f['severity'].upper()} {f['category']}/{f['kind']}{status}",
+                                     f"{f['message']}\n\nWhy: {f.get('why', '')}" + (f"\n\nReviewer note: {rv['note']}" if rv.get("note") else "")))
+            lab = [r[0], max(0.0, r[1] - 9), r[0] + 6 + 5 * len(str(f["id"])), max(9.0, r[1])]
+            annots.append(_label_annot(pdf, _user_rect(page, lab), str(f["id"]), (f"#{f['id']}", f["message"])))
+    summary = pikepdf.open(io.BytesIO(_summary_page(payload, reviews)))
+    pdf.pages.insert(0, summary.pages[0])
+    out = io.BytesIO()
+    pdf.remove_unreferenced_resources()
+    pdf.save(out, compress_streams=True)
+    doc.close()
+    return out.getvalue()
